@@ -2,9 +2,9 @@
 
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from types import MappingProxyType
 
-from workspace_overview.core.backend import BackendError
 from workspace_overview.core.models import Preview
 
 
@@ -29,14 +29,14 @@ class RamPreviewCache:
 
     def reconcile(self, identities: dict[int, object]):
         for window_id, identity in tuple(self._identities.items()):
-            if identities.get(window_id) != identity:
+            if identities.get(window_id) is not identity:
                 self.remove(window_id)
 
     def put(self, window_id: int, identity: object, image: Preview):
         size = len(image.pixels)
         if size > self.max_bytes:
             return
-        if self._identities.get(window_id) == identity:
+        if self._identities.get(window_id) is identity:
             if self._images.get(window_id) == image:
                 self._images.move_to_end(window_id)
                 return
@@ -56,11 +56,22 @@ class RamPreviewCache:
         self.epoch += 1  # Invalidate any capture interrupted by a clear/lock request.
 
 
+@dataclass(frozen=True, slots=True)
+class _CaptureSchedule:
+    lifetime: object | None = None
+    due: float = 0.0
+    interval: float = 1.5
+    # A missing thumbnail that would evict an image shown by the open overview.
+    deferred_bytes: int = 0
+
+
+_UNSEEN = _CaptureSchedule()
+
+
 class PreviewSampler:
     """Schedule one capture in a separate process, with bounded per-window backoff."""
 
-    def __init__(self, backend, cache, permitted, *, worker, clock=time.monotonic):
-        self.backend = backend
+    def __init__(self, cache, permitted, *, worker, clock=time.monotonic):
         self.cache = cache
         self.permitted = permitted
         self.worker = worker
@@ -72,15 +83,10 @@ class PreviewSampler:
         self.captures = 0
 
     def reconcile(self, snapshot):
-        identities = {}
-        for window in snapshot.windows:
-            try:
-                identities[window.id] = self.backend.preview_identity(window.id)
-            except BackendError:
-                pass
+        identities = {window.id: window.lifetime for window in snapshot.windows}
         self.cache.reconcile(identities)
-        for window_id, (identity, _, _) in tuple(self._schedule.items()):
-            if identities.get(window_id) != identity:
+        for window_id, schedule in tuple(self._schedule.items()):
+            if identities.get(window_id) is not schedule.lifetime:
                 del self._schedule[window_id]
         return identities
 
@@ -108,18 +114,25 @@ class PreviewSampler:
         if (
             not self.permitted()
             or self.cache.epoch != epoch
-            or identities.get(window_id) != identity
+            or identities.get(window_id) is not identity
         ):
             return
         previous = self.cache.images.get(window_id)
-        interval = self._schedule.get(window_id, (None, 0, 1.5))[2]
+        interval = self._schedule.get(window_id, _UNSEEN).interval
         if image is None or image == previous:
             interval = min(12.0, interval * 2)
         else:
             interval = 1.5
-        self._schedule[window_id] = (identity, self.clock() + interval, interval)
+        deferred_bytes = 0
         if image is not None and (not only_missing or previous is None):
-            self.cache.put(window_id, identity, image)
+            size = len(image.pixels)
+            if only_missing and size > self.cache.max_bytes - self.cache.bytes_used:
+                deferred_bytes = size
+            else:
+                self.cache.put(window_id, identity, image)
+        self._schedule[window_id] = _CaptureSchedule(
+            identity, self.clock() + interval, interval, deferred_bytes
+        )
 
     def sample(self, snapshot, *, only_missing=False):
         identities = self.reconcile(snapshot)
@@ -130,20 +143,23 @@ class PreviewSampler:
         if self._pending is not None:
             return
         now = self.clock()
-        candidates = [
-            w.id
-            for w in snapshot.windows
-            if w.workspace_id == snapshot.active_workspace_id
-            and not w.minimized
-            and w.id in identities
-            and (not only_missing or w.id not in self.cache.images)
-            and self._schedule.get(w.id, (None, 0, 0))[1] <= now
-        ]
+        available_bytes = self.cache.max_bytes - self.cache.bytes_used
+        if only_missing and available_bytes < 3:  # Even one RGB pixel cannot fit.
+            return
+        candidates = []
+        for window in snapshot.windows_on(snapshot.active_workspace_id):
+            schedule = self._schedule.get(window.id, _UNSEEN)
+            if window.minimized or schedule.due > now:
+                continue
+            if only_missing and (
+                window.id in self.cache.images
+                or schedule.deferred_bytes > available_bytes
+            ):
+                continue
+            candidates.append((schedule.due, window.id))
         if not candidates:
             return
         # Oldest due window first; unseen windows get a first image promptly.
-        window_id = min(
-            candidates, key=lambda wid: self._schedule.get(wid, (None, 0, 0))[1]
-        )
+        _, window_id = min(candidates, key=lambda candidate: candidate[0])
         if self.worker.submit(window_id):
             self._pending = (window_id, identities[window_id], self.cache.epoch)

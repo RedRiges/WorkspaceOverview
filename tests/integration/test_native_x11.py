@@ -352,6 +352,8 @@ def test_real_gtk_overview_excludes_itself_and_activates_card(session):
 
 
 def test_real_modal_focus_redirect_confirms_parent_activation(session):
+    from Xlib import display
+
     from workspace_overview.core.overview import Overview
 
     native, window, backend, xid = session
@@ -361,17 +363,28 @@ def test_real_modal_focus_redirect_confirms_parent_activation(session):
     dialog.add_button("Close", native.Gtk.ResponseType.CLOSE)
     dialog.show_all()
     dialog_id = dialog.get_window().get_xid()
+    # A separate X client keeps this window outside the GTK dialog's modal group.
+    connection = display.Display()
     try:
         settle(native, lambda: backend.snapshot().window(dialog_id) is not None)
         settle(
             native, lambda: backend.snapshot().window(dialog_id).transient_for == xid
         )
+        root = connection.screen().root
+        unrelated = root.create_window(0, 0, 100, 80, 0, connection.screen().root_depth)
+        unrelated.set_wm_name("Unrelated focus fixture")
+        unrelated.map()
+        connection.sync()
+        settle(native, lambda: backend.snapshot().window(unrelated.id) is not None)
+        backend.activate_window(unrelated.id)
         overview = Overview(backend)
         assert overview.open()
         assert overview.select_window(xid)
+        assert overview.state.snapshot.active_window_id == unrelated.id
         assert overview.activate_selected(), overview.state.error
         assert not overview.state.is_open
         assert overview.state.snapshot.active_window_id == dialog_id
     finally:
+        connection.close()
         dialog.destroy()
         drain_events(native)

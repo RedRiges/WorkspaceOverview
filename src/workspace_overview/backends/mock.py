@@ -119,11 +119,20 @@ class MockBackend:
         workspace_id: int,
         *,
         expected_lifetime: object | None = None,
+        expected_source_workspace_id: int | None = None,
     ) -> None:
         self._check_failure("move")
-        if self._checked_window(window_id, expected_lifetime).pinned:
+        window = self._checked_window(window_id, expected_lifetime)
+        if window.pinned:
             raise BackendError(
                 "Unpin this window in the window manager before moving it"
+            )
+        if (
+            expected_source_workspace_id is not None
+            and window.workspace_id != expected_source_workspace_id
+        ):
+            raise BackendError(
+                "The window was moved externally; select a destination again"
             )
         if not any(w.id == workspace_id for w in self._snapshot.workspaces):
             raise BackendError(f"Workspace {workspace_id} no longer exists")

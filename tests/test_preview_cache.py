@@ -12,16 +12,6 @@ def image(value=0):
     return Preview(2, 1, bytes([value]) * 6)
 
 
-class CaptureBackend(MockBackend):
-    def __init__(self):
-        super().__init__(MockBackend.demo().snapshot())
-        self.identities = {w.id: object() for w in self.snapshot().windows}
-
-    def preview_identity(self, window_id):
-        self._window(window_id)
-        return self.identities[window_id]
-
-
 def test_cache_budget_replacement_eviction_and_clear():
     cache = RamPreviewCache(max_bytes=12)
     cache.put(1, "first", image(1))
@@ -78,14 +68,14 @@ class DeferredCapture:
     close = cancel
 
 
-def make_sampler():
-    backend = CaptureBackend()
-    cache = RamPreviewCache()
+def make_sampler(**cache_options):
+    backend = MockBackend.demo()
+    cache = RamPreviewCache(**cache_options)
     worker = DeferredCapture(backend)
     now = [0.0]
     allowed = [True]
     sampler = PreviewSampler(
-        backend, cache, lambda: allowed[0], worker=worker, clock=lambda: now[0]
+        cache, lambda: allowed[0], worker=worker, clock=lambda: now[0]
     )
     return backend, cache, worker, sampler, now, allowed
 
@@ -137,7 +127,16 @@ def test_closed_or_reused_xid_during_capture_is_discarded():
     backend, cache, worker, sampler, _, _ = make_sampler()
     sampler.sample(backend.snapshot())
     worker.finish()
-    backend.identities[101] = object()
+    snapshot = backend.snapshot()
+    backend.set_snapshot(
+        replace(
+            snapshot,
+            windows=tuple(
+                replace(w, lifetime=object()) if w.id == 101 else w
+                for w in snapshot.windows
+            ),
+        )
+    )
     sampler.sample(backend.snapshot())
     assert not cache.images
     worker.finish()
@@ -170,7 +169,7 @@ def test_static_images_back_off_and_changes_restore_short_interval():
     for interval in (1.5, 3, 6, 12, 12):
         worker.finish(image())
         sampler.sample(backend.snapshot())
-        assert sampler._schedule[101][2] == interval
+        assert sampler._schedule[101].interval == interval
         count = len(worker.requests)
         now[0] += interval - 0.01
         sampler.sample(backend.snapshot())
@@ -181,7 +180,7 @@ def test_static_images_back_off_and_changes_restore_short_interval():
     worker.finish(image(99))
     sampler.sample(backend.snapshot())
     assert cache.images[101] == image(99)
-    assert sampler._schedule[101][2] == 1.5
+    assert sampler._schedule[101].interval == 1.5
     assert sampler.capture_ms == 85.0
 
 
@@ -196,7 +195,7 @@ def test_failed_capture_backs_off_without_losing_last_image():
     worker.result = (None, 0.0)
     sampler.sample(backend.snapshot())
     assert cache.images[101] == image()
-    assert sampler._schedule[101][2] == 3.0
+    assert sampler._schedule[101].interval == 3.0
     sampler.cancel()
     assert not sampler._schedule
     sampler.sample(backend.snapshot())
@@ -211,3 +210,65 @@ def test_cache_size_remains_bounded_with_many_windows():
     assert len(cache.images) == 32
     # Window objects and titles are not kept in the image mapping.
     assert all(not isinstance(v, Window) for v in cache.images.values())
+
+
+def test_open_overview_fills_remaining_space_without_cycling_or_retrying():
+    backend, cache, worker, sampler, now, _ = make_sampler(max_bytes=15)
+    backend.add_window(Window(103, 10, "Large"))
+    backend.add_window(Window(104, 10, "Small"))
+
+    def sample():
+        sampler.sample(backend.snapshot(), only_missing=True)
+
+    sample()
+    for window_id in (101, 102, 103):
+        assert worker.pending == window_id
+        worker.finish(image(window_id))  # Six bytes each. Only the first two fit.
+        sample()
+    assert list(cache.images) == [101, 102]
+    assert worker.pending == 104
+    # Even with three bytes free and the backoff elapsed, skip the oversized result.
+    worker.result = (None, 0)
+    now[0] += 30
+    sample()
+    assert worker.pending is None
+    now[0] += 30
+    sample()
+    assert worker.pending == 104
+    worker.finish(Preview(1, 1, b"RGB"))
+    sample()
+    assert cache.bytes_used == cache.max_bytes
+    assert cache.images[101] == image(101) and cache.images[102] == image(102)
+    now[0] += 30
+    sample()
+    assert worker.pending is None
+    backend.remove_window(101)
+    sample()
+    assert worker.pending == 103
+    worker.finish(image(103))
+    sample()
+    assert list(cache.images) == [102, 104, 103]
+    assert cache.bytes_used == 15
+
+
+def test_capture_started_in_background_respects_open_overview_budget():
+    backend, cache, worker, sampler, now, _ = make_sampler(max_bytes=6)
+    backend.remove_window(102)
+    other = backend.snapshot().window(201)
+    cache.put(other.id, other.lifetime, image(1))
+    sampler.sample(backend.snapshot())
+    assert worker.pending == 101
+    revision = cache.revision
+    worker.finish(image(2))
+    sampler.sample(backend.snapshot(), only_missing=True)
+    assert cache.revision == revision
+    assert list(cache.images) == [201]
+    assert worker.pending is None
+
+    # Once closed, background capture can evict the old thumbnail again.
+    now[0] += 2
+    sampler.sample(backend.snapshot())
+    assert worker.pending == 101
+    worker.finish(image(2))
+    sampler.sample(backend.snapshot())
+    assert list(cache.images) == [101]

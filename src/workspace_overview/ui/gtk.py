@@ -151,7 +151,6 @@ def build_application(native, *, previews: bool = True):
             self.backend = create_backend(native, self._timestamp, previews=False)
             self.guard = SessionGuard(native, self._lock_changed)
             self.sampler = PreviewSampler(
-                self.backend,
                 self.cache,
                 self._capture_permitted,
                 worker=CaptureWorker(),

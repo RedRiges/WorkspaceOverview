@@ -77,6 +77,22 @@ class X11Backend:
         self._update()
         return self._snapshot_current()
 
+    def _listed_transient_parent(self, window) -> int | None:
+        """Follow Wnck links across utility windows that have no overview card."""
+        seen = {window.get_xid()}
+        parent = window.get_transient()
+        while parent is not None:
+            xid = parent.get_xid()
+            if xid in seen or xid in self.excluded_xids:
+                break
+            if parent.get_window_type() in self._types and (
+                parent.is_pinned() or parent.get_workspace() in self._workspace_ids
+            ):
+                return xid
+            seen.add(xid)
+            parent = parent.get_transient()
+        return None
+
     def _snapshot_current(self) -> Snapshot:
         spaces = self._workspaces()
         active_space = self.screen.get_active_workspace()
@@ -91,7 +107,6 @@ class X11Backend:
             )
             if workspace_id is None:  # A window in the middle of closing/mapping.
                 continue
-            transient = w.get_transient()
             windows.append(
                 Window(
                     id=w.get_xid(),
@@ -102,9 +117,7 @@ class X11Backend:
                     pinned=pinned,
                     maximized=w.is_maximized(),
                     lifetime=self._window_lifetimes.setdefault(w.get_xid(), object()),
-                    transient_for=transient.get_xid()
-                    if transient is not None
-                    else None,
+                    transient_for=self._listed_transient_parent(w),
                 )
             )
         active = self.screen.get_active_window()
@@ -180,7 +193,12 @@ class X11Backend:
         self._wait(activated, "The window manager refused window activation")
 
     def move_window(
-        self, window_id: int, workspace_id: int, *, expected_lifetime=None
+        self,
+        window_id: int,
+        workspace_id: int,
+        *,
+        expected_lifetime=None,
+        expected_source_workspace_id: int | None = None,
     ) -> None:
         lifetime = (
             self.window_lifetime(window_id)
@@ -199,7 +217,15 @@ class X11Backend:
                 "Unpin this window in the window manager before moving it"
             )
         previous_active = self.screen.get_active_workspace()
-        if window.get_workspace() != destination:
+        source = window.get_workspace()
+        if (
+            expected_source_workspace_id is not None
+            and self._workspace_ids.get(source) != expected_source_workspace_id
+        ):
+            raise BackendError(
+                "The window was moved externally; select a destination again"
+            )
+        if source != destination:
             window.move_to_workspace(destination)
             window = None
             self._wait(

@@ -33,8 +33,12 @@ class Backend(Protocol):
         workspace_id: int,
         *,
         expected_lifetime: object | None = None,
+        expected_source_workspace_id: int | None = None,
     ) -> None:
-        """Move without switching the active workspace or activating a window."""
+        """Move without switching the active workspace or activating a window.
+
+        If supplied, check the source workspace after dispatching pending events.
+        """
         ...
 
     def capture_preview(self, window_id: int) -> Preview | None:

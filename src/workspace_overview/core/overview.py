@@ -320,6 +320,7 @@ class Overview:
                 move.window_id,
                 move.destination_workspace_id,
                 expected_lifetime=move.lifetime,
+                expected_source_workspace_id=move.source_workspace_id,
             )
         except BackendError as exc:
             return self._action_failed(str(exc))

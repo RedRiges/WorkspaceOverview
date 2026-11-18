@@ -220,9 +220,10 @@ XDamage event tracking. Unseen windows are scheduled before windows being
 refreshed. The extra Python worker uses additional RAM in exchange for keeping
 capture CPU work and X11 waits away from the interface. Capture never activates,
 unminimizes, moves or redirects windows and never switches workspaces. When the
-overview is visible, existing thumbnails remain static; only missing images are
-filled. Old entries are evicted when space is needed, and closed windows and
-reused X window IDs lose their cached images.
+overview is visible, existing thumbnails stay static. Missing thumbnails use the
+remaining cache space, and cards show icons when their thumbnails cannot fit.
+Background capture may evict old entries after the overview closes. Closed
+windows and reused X window IDs lose their cached images.
 
 The process writes no preview files, logs no pixels, and sends no images over the
 network. Images live in ordinary process memory; OS swap/hibernation policies
@@ -395,10 +396,12 @@ Call `refresh()` after external changes. Each snapshot window carries an opaque
 reordering; removal falls back to an available window/workspace. Reuse of a selected
 XID clears selection until the user selects again. Pending moves retain the source
 lifetime and are cancelled if it is replaced, disappears, moves externally, or the
-destination disappears. Action calls pass `expected_lifetime`; the X11 adapter
-rechecks it after processing events and before sending further window requests.
+destination disappears. The X11 adapter rechecks `expected_lifetime` after
+processing events. For moves it also checks `expected_source_workspace_id`
+immediately before sending the request.
 Activation is confirmed by a fresh snapshot showing focus on the same live window
-or a descendant in its `transient_for` chain, including modal dialogs. Unrelated
+or a descendant in its `transient_for` chain, including modal dialogs linked
+through utility windows omitted from the overview. Unrelated
 focus, broken ancestry and cycles do not confirm activation. Mock helpers `add_window()`, `remove_window()`, `set_snapshot()`, and
 `fail_next("move", "Refused")` simulate these conditions.
 

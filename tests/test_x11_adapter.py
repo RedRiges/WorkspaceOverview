@@ -6,6 +6,9 @@ import pytest
 
 from workspace_overview.backends.x11 import X11Backend
 from workspace_overview.core.backend import BackendError
+from workspace_overview.core.models import Preview
+from workspace_overview.core.overview import Overview
+from workspace_overview.previews.cache import PreviewSampler, RamPreviewCache
 
 
 @dataclass(eq=False)
@@ -170,6 +173,35 @@ def test_move_does_not_request_desktop_activation(adapter):
     assert screen.active_space is screen.spaces[0]
 
 
+@pytest.mark.parametrize("external_workspace", [1, 2])
+def test_move_cancelled_when_source_changes_during_adapter_dispatch(
+    adapter, monkeypatch, external_workspace
+):
+    screen, backend = adapter
+    window = screen.windows[0]
+    overview = Overview(backend, previews={})
+    assert overview.open()
+    assert overview.begin_move()
+    assert overview.select_destination(overview.state.snapshot.workspaces[1].id)
+
+    def external_move():
+        window.space = screen.spaces[external_workspace]
+        screen.active_window = None
+
+    # confirm_move refreshes, then move_window dispatches pending X11 events.
+    def during_confirmation_refresh():
+        monkeypatch.setattr(backend, "_pump", external_move)
+
+    monkeypatch.setattr(backend, "_pump", during_confirmation_refresh)
+    monkeypatch.setattr(
+        window, "move_to_workspace", lambda _: pytest.fail("stale move")
+    )
+    assert not overview.confirm_move()
+    assert "moved externally" in overview.state.error
+    assert overview.state.move is None
+    assert window.space is screen.spaces[external_workspace]
+
+
 def test_activation_waits_for_desktop_and_restores_minimized_window(adapter):
     screen, backend = adapter
     screen.windows[0].space = screen.spaces[2]
@@ -243,6 +275,20 @@ def test_preview_identity_uses_tokens_without_retaining_native_windows(adapter):
     assert not backend._window_lifetimes
 
 
+def test_preview_reconciliation_needs_only_the_snapshot(adapter, monkeypatch):
+    screen, backend = adapter
+    screen.windows.extend(
+        NativeWindow(screen, i, screen.spaces[0]) for i in range(2, 101)
+    )
+    snapshot = backend.snapshot()
+    monkeypatch.setattr(screen, "get_windows", lambda: pytest.fail("extra Wnck scan"))
+    cache = RamPreviewCache()
+    cache.put(1, snapshot.window(1).lifetime, Preview(1, 1, b"RGB"))
+    sampler = PreviewSampler(cache, lambda: True, worker=None)
+    assert sampler.reconcile(snapshot) == {w.id: w.lifetime for w in snapshot.windows}
+    assert 1 in cache.images
+
+
 @pytest.mark.parametrize("action", ["activate", "move"])
 @pytest.mark.parametrize("reuse_on_pump", [1, 2])
 def test_actions_recheck_lifetime_after_event_dispatch(adapter, action, reuse_on_pump):
@@ -291,3 +337,33 @@ def test_adapter_accepts_focus_redirected_to_related_dialog(adapter, related):
     else:
         with pytest.raises(BackendError, match="refused"):
             backend.activate_window(1)
+
+
+@pytest.mark.parametrize("ancestor", ["parent", "unrelated", "missing", "cycle"])
+def test_modal_activation_through_filtered_utility_windows(adapter, ancestor):
+    screen, backend = adapter
+    parent = screen.windows[0]
+    space = screen.spaces[0]
+    unrelated = NativeWindow(screen, 2, space)
+    utility = NativeWindow(screen, 3, space, kind="UTILITY")
+    nested = NativeWindow(screen, 4, space, kind="UTILITY")
+    dialog = NativeWindow(screen, 5, space, kind="DIALOG")
+    dialog.transient = nested
+    nested.transient = utility
+    utility.transient = {
+        "parent": parent,
+        "unrelated": unrelated,
+        "missing": None,
+        "cycle": nested,
+    }[ancestor]
+    screen.windows.extend([unrelated, utility, nested, dialog])
+    screen.active_window = unrelated
+    parent.activate = lambda _: setattr(screen, "active_window", dialog)
+    overview = Overview(backend, previews={})
+    assert overview.open()
+    assert [w.id for w in overview.state.snapshot.windows] == [1, 2, 5]
+    assert overview.state.snapshot.active_window_id == unrelated.xid
+    assert overview.select_window(parent.xid)
+    assert overview.activate_selected() == (ancestor == "parent")
+    assert overview.state.is_open == (ancestor != "parent")
+    assert overview.state.snapshot.active_window_id == dialog.xid
