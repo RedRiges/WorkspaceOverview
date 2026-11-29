@@ -101,7 +101,8 @@ def main():
             "-s",
             "Keyboard-first workspace overview for Xfce on X11",
             "-D",
-            "python3>=3.12 python3-gobject gtk+3 libwnck python3-xlib glib",
+            "python3>=3.12 python3-gobject>=0 gtk+3>=0 libwnck>=0 "
+            "python3-xlib>=0 glib>=0",
             "-l",
             "GPL-3.0-only",
             "-m",
