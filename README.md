@@ -123,6 +123,11 @@ Created mainly by LLMs with a sysadmin-level-competency real person supervision.
 
 ## Run on Void Linux / Xfce (real windows)
 
+An experimental **`xfce-spaces` XBPS package for Void x86_64 glibc** is available
+on `codex/void-xbps`. See [installation, updates and migration from this checkout](packaging/void/README.md).
+The package uses system dependencies and installs the `xfce-spaces` command;
+the instructions below remain the development workflow from source.
+
 Run from a terminal inside your normal Xfce **X11** session, as your desktop user.
 The native entry point always uses real windows; it never substitutes mock data.
 

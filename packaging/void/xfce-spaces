@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+# Keep the same fast resident activation path as scripts/run-x11.
+if [ "$#" -eq 0 ] && [ -n "${DISPLAY:-}" ]; then
+    overview_owner=$(gdbus call --session --timeout 2 \
+        --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
+        --method org.freedesktop.DBus.NameHasOwner \
+        io.github.redriges.WorkspaceOverview 2>/dev/null) || overview_owner=""
+    if [ "$overview_owner" = "(true,)" ]; then
+        exec gdbus call --session --timeout 5 \
+            --dest io.github.redriges.WorkspaceOverview \
+            --object-path /io/github/redriges/WorkspaceOverview \
+            --method org.freedesktop.Application.Activate '{}' >/dev/null
+    fi
+fi
+# Use only the installed application and distribution bindings. In particular,
+# running from an old source checkout must not import that checkout's code.
+unset PYTHONHOME
+export PYTHONPATH=/usr/lib/xfce-spaces
+export PYTHONSAFEPATH=1
+export PYTHONDONTWRITEBYTECODE=1
+exec /usr/bin/python3 -s -m workspace_overview "$@"

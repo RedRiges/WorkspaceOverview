@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Xfce Spaces
+Comment=Overview of workspaces and windows on X11
+Exec=xfce-spaces
+TryExec=xfce-spaces
+Icon=view-grid-symbolic
+Terminal=false
+StartupNotify=false
+Categories=Utility;
+OnlyShowIn=XFCE;

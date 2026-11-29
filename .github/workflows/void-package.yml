@@ -1,0 +1,32 @@
+name: Void package
+
+on:
+  push:
+    branches: [master, codex/void-xbps]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  x86_64-glibc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test on Void x86_64 glibc
+        run: |
+          mkdir -p dist/void
+          docker run --rm --platform linux/amd64 \
+            -e XFCE_SPACES_PACKAGE_CI=1 \
+            -v "$PWD:/src:ro" -v "$PWD/dist/void:/out" \
+            ghcr.io/void-linux/void-glibc-full:latest \
+            sh /src/packaging/void/ci.sh
+      - name: Upload tested package, repository index and corresponding source
+        uses: actions/upload-artifact@v4
+        with:
+          name: xfce-spaces-xbps-x86_64-glibc
+          path: dist/void/
+          if-no-files-found: error
+          retention-days: 90
