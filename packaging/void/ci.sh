@@ -19,10 +19,13 @@ xbps-pkgdb xfce-spaces
 xfce-spaces --help
 
 # Only after installing the app: these are test tools, not runtime dependencies.
-xbps-install -y python3-pytest xvfb-run openbox xcompmgr dbus desktop-file-utils
+xbps-install -y python3-pytest xvfb-run openbox xcompmgr dbus desktop-file-utils \
+    dejavu-fonts-ttf
+fc-match sans
 desktop-file-validate /usr/share/applications/xfce-spaces.desktop
 export PYTHONPATH=/usr/lib/xfce-spaces
 export PYTHONSAFEPATH=1 PYTHONDONTWRITEBYTECODE=1
+export WORKSPACE_OVERVIEW_TEST_LAUNCHER=/usr/bin/xfce-spaces
 python3 -c 'import workspace_overview; assert workspace_overview.__file__.startswith("/usr/lib/xfce-spaces/")'
 dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 +extension Composite' sh -eu -c '
     openbox >/tmp/wm.log 2>&1 &

@@ -20,7 +20,10 @@ def main():
     os.environ["PYTHONFAULTHANDLER"] = "1"
     native = load_native()
     Gio, GLib = native.Gio, native.GLib
-    launcher = str(Path(__file__).resolve().parents[2] / "scripts" / "run-x11")
+    launcher = os.environ.get(
+        "WORKSPACE_OVERVIEW_TEST_LAUNCHER",
+        str(Path(__file__).resolve().parents[2] / "scripts" / "run-x11"),
+    )
 
     def settle(condition, timeout=6):
         deadline = time.monotonic() + timeout
