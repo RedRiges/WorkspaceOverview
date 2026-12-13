@@ -224,7 +224,8 @@ def test_real_gtk_overview_excludes_itself_and_activates_card(session):
         # A real RGBA backing surface carries partial alpha only with a compositor.
         expected_alpha = 184 if native.Gdk.Screen.get_default().is_composited() else 255
         settle(native, lambda: abs(background_alpha(own_xid) - expected_alpha) <= 2)
-        assert app.window.get_opacity() == 1.0  # Never fade text and previews globally.
+        # Only the backdrop should be translucent. Keep text and previews opaque.
+        assert native.Gtk.Widget.get_opacity(app.window) == 1.0
         settle(
             native,
             lambda: (
