@@ -14,6 +14,7 @@ if os.environ.get("WORKSPACE_OVERVIEW_NATIVE_TESTS") != "1":
 
 from workspace_overview.backends.x11 import create_backend
 from workspace_overview.core.models import Preview
+from workspace_overview.core.overview import Overview
 from workspace_overview.native import drain_events, load_native
 from workspace_overview.ui.gtk import build_application
 
@@ -158,6 +159,25 @@ def test_real_discovery_move_and_activation(session):
     backend.activate_window(xid)
     assert backend.snapshot().active_window_id == xid
     assert not backend.snapshot().window(xid).minimized
+
+
+def test_real_enter_switches_to_an_empty_workspace(session):
+    _, _, backend, _ = session
+    overview = Overview(backend, previews={})
+    assert overview.open()
+    before = overview.state.snapshot
+    target = next(
+        w.id
+        for w in before.workspaces
+        if w.id != before.active_workspace_id and not before.windows_on(w.id)
+    )
+    try:
+        assert overview.select_workspace(target)
+        assert overview.enter(), overview.state.error
+        assert not overview.state.is_open
+        assert backend.snapshot().active_workspace_id == target
+    finally:
+        backend.activate_workspace(before.active_workspace_id)
 
 
 def test_real_xcomposite_capture(session):
@@ -353,8 +373,6 @@ def test_real_gtk_overview_excludes_itself_and_activates_card(session):
 
 def test_real_modal_focus_redirect_confirms_parent_activation(session):
     from Xlib import display
-
-    from workspace_overview.core.overview import Overview
 
     native, window, backend, xid = session
     dialog = native.Gtk.Dialog(

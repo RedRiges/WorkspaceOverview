@@ -49,6 +49,47 @@ def test_navigation_never_activates_or_moves_windows(session):
     assert not backend.actions
 
 
+def test_activate_empty_workspace_closes_overview(session):
+    backend, overview = session
+    assert overview.activate_workspace(30)
+    assert backend.actions == [Action("activate_workspace", None, 30)]
+    assert overview.state.snapshot.active_workspace_id == 30
+    assert not overview.state.is_open
+
+
+def test_enter_on_empty_workspace_switches_without_activating_a_window(session):
+    backend, overview = session
+    assert overview.cycle_workspace(-1)
+    assert overview.state.selected_window_id is None
+    assert overview.enter()
+    assert backend.actions == [Action("activate_workspace", None, 30)]
+    assert backend.snapshot().active_workspace_id == 30
+    assert not overview.state.is_open
+
+
+def test_refused_workspace_switch_can_be_retried_with_enter(session):
+    backend, overview = session
+    assert overview.select_workspace(30)
+    backend.fail_next("activate_workspace", "Switch refused")
+    assert not overview.enter()
+    assert overview.state.error == "Switch refused"
+    assert overview.state.is_open
+    assert backend.snapshot().active_workspace_id == 10
+    assert not backend.actions
+    assert overview.enter()
+    assert backend.actions == [Action("activate_workspace", None, 30)]
+
+
+def test_missing_workspace_during_activation_keeps_overview_open(session):
+    backend, overview = session
+    before = backend.snapshot()
+    backend.set_snapshot(replace(before, workspaces=before.workspaces[:2]))
+    assert not overview.activate_workspace(30)
+    assert overview.state.is_open
+    assert overview.state.error == "The selected workspace no longer exists"
+    assert not backend.actions
+
+
 def test_move_is_confirmed_and_keeps_overview_open_on_original_active_desktop(session):
     backend, overview = session
     overview.select_window(102)
@@ -139,6 +180,35 @@ def test_disappearing_move_source_cancels_pending_action(session):
     assert overview.state.move is None
     assert overview.state.error == "The window being moved no longer exists"
     assert not backend.actions
+
+
+@pytest.mark.parametrize("change", ["closed", "moved", "destination_removed", "empty"])
+def test_poll_cancelling_move_requires_reselection_before_enter(session, change):
+    backend, overview = session
+    assert overview.begin_move()
+    assert overview.select_destination(30)
+    if change == "destination_removed":
+        snapshot = backend.snapshot()
+        backend.set_snapshot(replace(snapshot, workspaces=snapshot.workspaces[:2]))
+    elif change == "moved":
+        backend.move_window(101, 20)
+    else:
+        backend.remove_window(101)
+        if change == "empty":
+            backend.remove_window(102)
+    actions = backend.actions.copy()
+    # The periodic refresh can run between choosing a destination and Enter.
+    for _ in range(2):
+        assert overview.refresh()
+        assert overview.state.move is None
+        assert overview.state.selected_window_id is None
+        assert overview.state.error
+        assert not overview.enter()
+        assert overview.state.is_open
+        assert backend.actions == actions
+    assert overview.select_window(201)
+    assert overview.enter()
+    assert backend.actions == [*actions, Action("activate", 201)]
 
 
 def test_removed_destination_cancels_move_without_using_its_old_index(session):

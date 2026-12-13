@@ -21,6 +21,10 @@ class Backend(Protocol):
 
     def snapshot(self) -> Snapshot: ...
 
+    def activate_workspace(self, workspace_id: int) -> None:
+        """Switch to a workspace, including an empty one."""
+        ...
+
     def activate_window(
         self, window_id: int, *, expected_lifetime: object | None = None
     ) -> None:

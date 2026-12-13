@@ -158,6 +158,26 @@ class X11Backend:
             raise BackendError("The requested window was replaced; select it again")
         return self._window(window_id)
 
+    def _switch_workspace(self, workspace, timestamp: int) -> None:
+        workspace.activate(timestamp)
+        self._wait(
+            lambda: self.screen.get_active_workspace() == workspace,
+            "The window manager refused to switch workspace",
+        )
+
+    def activate_workspace(self, workspace_id: int) -> None:
+        self._update()
+        workspace = self._workspaces().get(workspace_id)
+        if workspace is None:
+            raise BackendError("The selected workspace no longer exists")
+        if workspace != self.screen.get_active_workspace():
+            timestamp = self._timestamp()
+            if not timestamp:
+                raise BackendError(
+                    "No X server event timestamp is available; try again"
+                )
+            self._switch_workspace(workspace, timestamp)
+
     def activate_window(self, window_id: int, *, expected_lifetime=None) -> None:
         lifetime = (
             self.window_lifetime(window_id)
@@ -174,11 +194,7 @@ class X11Backend:
         if not window.is_pinned() and workspace is not None:
             if workspace != self.screen.get_active_workspace():
                 window = None  # Do not retain a Wnck.Window across event dispatch.
-                workspace.activate(timestamp)
-                self._wait(
-                    lambda: self.screen.get_active_workspace() == workspace,
-                    "The window manager refused to switch workspace",
-                )
+                self._switch_workspace(workspace, timestamp)
         window = self._checked_window(window_id, lifetime)
         if window.is_minimized():
             window.unminimize(timestamp)

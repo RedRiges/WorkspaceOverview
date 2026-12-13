@@ -62,13 +62,13 @@ Support for other X11 desktops or distributions may be considered later; it is n
 | `Super + Tab` | Open or close the overview |
 | `Tab` / `Shift + Tab` | Select the next or previous workspace |
 | Arrow keys | Select a window; at the card-grid edge, select the neighboring workspace |
-| `Enter` | Activate the selected window |
+| `Enter` | Activate the selected window or switch to the selected empty workspace |
 | `F2` | Enter window-move mode |
 | Arrow keys, then `Enter` | Select the destination workspace and confirm the move |
 | `Esc` | Cancel a pending move, or close the overview |
-| Left click | Activate the selected window |
+| Left click | Activate the clicked window or switch to the workspace whose header was clicked |
 
-Moving a window **does not automatically switch the active workspace**. The overview remains open after a move. Navigation alone never activates or moves a window.
+Moving a window **does not automatically switch the active workspace**. The overview remains open after a move. If an external change cancels a pending move, select a window or workspace again before pressing Enter.
 
 Workspaces follow their Xfce number in one row, from left to right.
 Tab moves forward through that order and wraps; Shift+Tab moves backward. Arrows
@@ -233,8 +233,10 @@ zeroization of Python/GTK memory.
 Capture requires a compositor and a known inactive screen saver. The resident
 observes existing `org.xfce.ScreenSaver`, `org.freedesktop.ScreenSaver` and
 `org.gnome.ScreenSaver` D-Bus services. Activation clears the cache, closes the
-overview and pauses capture. Loss of the service or an unknown state also clears
-the cache and pauses capture. Clearing, disabling, or pausing capture terminates
+overview and pauses capture. If a previously observed service disappears, the
+resident clears the cache and pauses capture until that service returns and all
+observed services report an inactive screen saver. Services that have never
+appeared in this session are ignored. Clearing, disabling, or pausing capture terminates
 the worker and discards pending results; restarting waits for the old process to
 exit. A capture that stalls for five seconds is terminated and retried with
 backoff. It neither starts nor configures a locker. If no
@@ -253,8 +255,9 @@ terminal or SIGTERM also shuts down the resident and releases its cache.
 2. Use Tab / Shift+Tab to select the next / previous numbered workspace. Use
    arrows to select cards and cross into adjacent workspaces at a card-grid edge,
    including empty workspaces. Only selection should change.
-3. Press Enter or click a card. The chosen window should receive focus; a
-   minimized window should be restored and its workspace activated.
+3. Press Enter or click a card. The chosen window should receive focus and a
+   minimized window should be restored on its workspace. Pressing Enter on an
+   empty workspace or clicking a workspace header should switch to that workspace.
 4. Reopen, select a window, press F2, select a destination with arrows, and press
    Enter. The window should move while the active workspace stays unchanged and
    the overview remains open. Esc cancels an unconfirmed move.
@@ -383,8 +386,10 @@ or on an empty workspace, navigation crosses into the adjacent workspace. It
 stops at the outer workspace-grid edges, including incomplete final rows. Omit
 `workspace_columns` for card-only navigation. In move mode arrows select a
 destination workspace.
-`enter()` confirms a move or activates the selected window. `escape()` cancels a
-move first, then closes the overview on the next call. `toggle()` opens/closes it.
+`enter()` confirms a move, activates the selected window or switches to an empty
+workspace. It ignores an invalidated selection until the user selects again.
+`escape()` cancels a move first, then closes the overview on the next call.
+`toggle()` opens/closes it.
 Mouse handlers can use `select_window()` followed by `activate_selected()`.
 
 Successful moves keep the overview open and select the moved window at its

@@ -155,6 +155,10 @@ class Overview:
             if move_error:
                 error = move_error
                 move = None
+                # Enter may already be queued to confirm this move. Require a
+                # new selection before it can activate a window or workspace.
+                window_id = None
+                invalidated = True
         self._state = replace(
             self.state,
             snapshot=snapshot,
@@ -344,6 +348,23 @@ class Overview:
         )
         return True
 
+    def activate_workspace(self, workspace_id: int) -> bool:
+        """Switch to a workspace after an explicit activation, such as a click."""
+        if not self.select_workspace(workspace_id) or not self.refresh():
+            return False
+        if not any(w.id == workspace_id for w in self.state.snapshot.workspaces):
+            return self._error("The selected workspace no longer exists")
+        try:
+            self._backend.activate_workspace(workspace_id)
+        except BackendError as exc:
+            return self._action_failed(str(exc))
+        if not self.refresh():
+            return False
+        if self.state.snapshot.active_workspace_id != workspace_id:
+            return self._error("The backend did not confirm workspace activation")
+        self.close()
+        return True
+
     def activate_selected(self) -> bool:
         if not self.state.is_open or self.state.move is not None:
             return False
@@ -370,7 +391,14 @@ class Overview:
         return True
 
     def enter(self) -> bool:
-        return self.confirm_move() if self.state.move else self.activate_selected()
+        if self.state.move is not None:
+            return self.confirm_move()
+        if self.state.selection_invalidated:
+            return False
+        if self.state.selected_window_id is not None:
+            return self.activate_selected()
+        workspace_id = self.state.selected_workspace_id
+        return workspace_id is not None and self.activate_workspace(workspace_id)
 
     def escape(self) -> None:
         if self.state.move is not None:

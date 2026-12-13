@@ -100,3 +100,14 @@ def test_activation_matches_nested_transients_and_rejects_stale_target_and_cycle
     assert not replace(
         snapshot, windows=(replace(parent, minimized=True), child, nested)
     ).activation_matches(1, parent.lifetime)
+
+
+@pytest.mark.parametrize("parent_id", [1, 2, 3])
+def test_redirected_focus_rejects_cycles_through_target(parent_id):
+    parent = Window(1, 10, "Parent", transient_for=parent_id)
+    dialog = Window(2, 10, "Dialog", transient_for=1)
+    nested = Window(3, 10, "Nested", transient_for=2)
+    snapshot = Snapshot((Workspace(10, "Work"),), (parent, dialog, nested), 10, 3)
+    assert not snapshot.activation_matches(1, parent.lifetime)
+    # Actual focus on the requested window needs no transient links.
+    assert snapshot.activation_matches(3, nested.lifetime)

@@ -1,18 +1,20 @@
 """Deterministic in-memory backend. Never accesses real windows or files."""
 
 from dataclasses import dataclass, replace
-from typing import Literal, Self
+from typing import Literal, Self, get_args
 
 from workspace_overview.core.backend import BackendError
 from workspace_overview.core.models import Preview, Snapshot, Window, Workspace
 
-type Operation = Literal["snapshot", "activate", "move", "preview"]
+type Operation = Literal[
+    "snapshot", "activate", "activate_workspace", "move", "preview"
+]
 
 
 @dataclass(frozen=True, slots=True)
 class Action:
-    operation: Literal["activate", "move"]
-    window_id: int
+    operation: Literal["activate", "activate_workspace", "move"]
+    window_id: int | None
     workspace_id: int | None = None
 
 
@@ -23,7 +25,7 @@ class MockBackend:
         *,
         unavailable_previews: frozenset[int] = frozenset(),
     ) -> None:
-        self._snapshot = snapshot if snapshot is not None else Snapshot()
+        self.set_snapshot(snapshot if snapshot is not None else Snapshot())
         self.unavailable_previews = unavailable_previews
         self.actions: list[Action] = []
         self.capture_requests: list[int] = []
@@ -54,7 +56,7 @@ class MockBackend:
         self, operation: Operation, message: str = "Simulated failure"
     ) -> None:
         """Fail the next matching call, then resume normal operation."""
-        if operation not in {"snapshot", "activate", "move", "preview"}:
+        if operation not in get_args(Operation.__value__):
             raise ValueError("Unknown mock operation")
         self._failures[operation] = message
 
@@ -81,11 +83,21 @@ class MockBackend:
 
     def set_snapshot(self, snapshot: Snapshot) -> None:
         """Simulate external changes, including workspace removal/reordering."""
+        active = snapshot.active_workspace_id
+        if any(w.pinned and w.workspace_id != active for w in snapshot.windows):
+            # Like X11Backend, list each pinned window once on the active desktop.
+            snapshot = replace(
+                snapshot,
+                windows=tuple(
+                    replace(w, workspace_id=active) if w.pinned else w
+                    for w in snapshot.windows
+                ),
+            )
         self._snapshot = snapshot
 
     def add_window(self, window: Window) -> None:
-        self._snapshot = replace(
-            self._snapshot, windows=(*self._snapshot.windows, window)
+        self.set_snapshot(
+            replace(self._snapshot, windows=(*self._snapshot.windows, window))
         )
 
     def remove_window(self, window_id: int) -> None:
@@ -97,19 +109,35 @@ class MockBackend:
             active_window_id=None if active == window_id else active,
         )
 
+    def activate_workspace(self, workspace_id: int) -> None:
+        self._check_failure("activate_workspace")
+        if not any(w.id == workspace_id for w in self._snapshot.workspaces):
+            raise BackendError(f"Workspace {workspace_id} no longer exists")
+        if self._snapshot.active_workspace_id != workspace_id:
+            self.set_snapshot(
+                replace(
+                    self._snapshot,
+                    active_workspace_id=workspace_id,
+                    active_window_id=None,
+                )
+            )
+            self.actions.append(Action("activate_workspace", None, workspace_id))
+
     def activate_window(
         self, window_id: int, *, expected_lifetime: object | None = None
     ) -> None:
         self._check_failure("activate")
         window = self._checked_window(window_id, expected_lifetime)
-        self._snapshot = replace(
-            self._snapshot,
-            windows=tuple(
-                replace(w, minimized=False) if w.id == window_id else w
-                for w in self._snapshot.windows
-            ),
-            active_workspace_id=window.workspace_id,
-            active_window_id=window_id,
+        self.set_snapshot(
+            replace(
+                self._snapshot,
+                windows=tuple(
+                    replace(w, minimized=False) if w.id == window_id else w
+                    for w in self._snapshot.windows
+                ),
+                active_workspace_id=window.workspace_id,
+                active_window_id=window_id,
+            )
         )
         self.actions.append(Action("activate", window_id))
 

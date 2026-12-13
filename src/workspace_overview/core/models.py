@@ -76,12 +76,16 @@ class Snapshot:
             or target.workspace_id != self.active_workspace_id
         ):
             return False
+        if self.active_window_id == window_id:
+            return True
+        # A redirected focus is valid only if the chain terminates. The target
+        # itself can be part of a cycle, so finding it is not enough.
         current = self.window(self.active_window_id)
         visited = set()
         while current is not None and current.id not in visited:
-            if current.id == window_id:
-                return True
             visited.add(current.id)
+            if current.transient_for is None:
+                return window_id in visited
             current = self.window(current.transient_for)
         return False
 

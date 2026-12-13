@@ -738,13 +738,13 @@ def build_application(native, *, previews: bool = True):
                 self._perform(activate, activation=True)
 
         def _workspace_clicked(self, _button, workspace_id):
-            self._perform(
-                lambda: (
-                    self.overview.select_destination(workspace_id)
-                    if self.overview.state.move
-                    else self.overview.select_workspace(workspace_id)
+            if self.overview.state.move:
+                self._perform(lambda: self.overview.select_destination(workspace_id))
+            else:
+                self._perform(
+                    lambda: self.overview.activate_workspace(workspace_id),
+                    activation=True,
                 )
-            )
 
         def _move(self):
             if self.overview.state.move:
@@ -779,9 +779,12 @@ def build_application(native, *, previews: bool = True):
                     )
                 )
             elif key in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
-                self._perform(
-                    self.overview.enter, activation=self.overview.state.move is None
-                )
+                state = self.overview.state
+                if (
+                    not state.selection_invalidated
+                    and state.selected_workspace_id is not None
+                ):
+                    self._perform(self.overview.enter, activation=state.move is None)
             elif key == Gdk.KEY_F2:
                 self._perform(self.overview.begin_move)
             elif key == Gdk.KEY_Escape:

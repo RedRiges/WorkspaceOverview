@@ -15,7 +15,6 @@ class SessionGuard:
         self.changed = changed
         self.state = "unknown"
         self._closed = False
-        self._proxies = []
         self._states = {}
         self._serials = {}
         self._handlers = []
@@ -35,8 +34,6 @@ class SessionGuard:
                 )
             except native.GLib.Error:
                 continue
-            self._proxies.append(proxy)
-            self._states[proxy] = None
             self._serials[proxy] = 0
             self._handlers.extend(
                 (proxy, proxy.connect(signal, handler))
@@ -50,9 +47,7 @@ class SessionGuard:
     def _publish(self):
         if self._closed:
             return
-        states = [
-            self._states[p] for p in self._proxies if p.get_name_owner() is not None
-        ]
+        states = self._states.values()
         state = (
             "locked"
             if True in states
@@ -67,9 +62,14 @@ class SessionGuard:
     def _owner_changed(self, proxy, *_args):
         self._serials[proxy] += 1
         serial = self._serials[proxy]
+        owner = proxy.get_name_owner()
+        # Ignore services never present in this session. Once observed, a
+        # service must report its own state again after losing its owner.
+        if owner is None and proxy not in self._states:
+            return
         self._states[proxy] = None
         self._publish()
-        if proxy.get_name_owner() is None:
+        if owner is None:
             return
 
         def finished(source, result):
@@ -95,7 +95,9 @@ class SessionGuard:
             finished,
         )
 
-    def _signal(self, proxy, _sender, name, parameters):
+    def _signal(self, proxy, sender, name, parameters):
+        if self._closed or sender is None or sender != proxy.get_name_owner():
+            return
         if name == "ActiveChanged" and parameters.get_type_string() == "(b)":
             self._serials[proxy] += 1  # An older GetActive reply must not undo a lock.
             self._states[proxy] = parameters.unpack()[0]
@@ -107,6 +109,5 @@ class SessionGuard:
         for proxy, handler in self._handlers:
             proxy.disconnect(handler)
         self._handlers.clear()
-        self._proxies.clear()
         self._states.clear()
         self._serials.clear()

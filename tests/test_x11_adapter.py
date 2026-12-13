@@ -1,6 +1,8 @@
 """libwnck adapter contract checks without requiring a display on macOS."""
 
 from dataclasses import dataclass
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -9,6 +11,7 @@ from workspace_overview.core.backend import BackendError
 from workspace_overview.core.models import Preview
 from workspace_overview.core.overview import Overview
 from workspace_overview.previews.cache import PreviewSampler, RamPreviewCache
+from workspace_overview.ui.gtk import build_application
 
 
 @dataclass(eq=False)
@@ -171,6 +174,38 @@ def test_move_does_not_request_desktop_activation(adapter):
     backend.move_window(1, target)
     assert screen.windows[0].space is screen.spaces[-1]
     assert screen.active_space is screen.spaces[0]
+
+
+@pytest.mark.parametrize("key", ["KEY_Return", "KEY_KP_Enter"])
+def test_enter_after_cancelled_move_waits_for_selection_without_hiding(adapter, key):
+    screen, backend = adapter
+    screen.windows.append(NativeWindow(screen, 2, screen.spaces[0]))
+    native = Mock()
+    native.Gtk.Application = SimpleNamespace
+    native.Gtk.get_current_event_time.return_value = 123
+    app = build_application(native)
+    app.window = Mock()
+    app._render = Mock()
+    app.sampler = Mock()
+    app.overview = Overview(backend, previews={})
+    assert app.overview.open()
+    assert app.overview.begin_move()
+    assert app.overview.select_destination(1)
+    screen.close_window(screen.windows[0])
+    assert app._poll()
+    event = SimpleNamespace(keyval=getattr(native.Gdk, key))
+    assert app._key(app.window, event)
+    app.window.hide.assert_not_called()
+    assert screen.active_window is None
+    assert screen.active_space is screen.spaces[0]
+
+    assert app.overview.select_workspace(1)
+    assert app._key(app.window, event)
+    assert screen.active_space is screen.spaces[1]
+    assert screen.active_window is None
+    app.window.hide.assert_called_once_with()
+    app.window.destroy.assert_called_once_with()
+    app.window.show_all.assert_not_called()
 
 
 @pytest.mark.parametrize("external_workspace", [1, 2])
